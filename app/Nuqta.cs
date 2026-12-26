@@ -1,0 +1,20 @@
+// The app: starts the editor's server when it isn't running and shows it in a window of its own (Edge or Chrome, already on this
+// computer). A second start brings the open window to the front. Built with app\build.cmd, nothing to download.
+using System; using System.Diagnostics; using System.IO; using System.Net; using System.Runtime.InteropServices; using System.Text; using System.Threading; using System.Windows.Forms;
+[assembly: System.Reflection.AssemblyTitle("Nuqta")] [assembly: System.Reflection.AssemblyProduct("Nuqta")] [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+static class App {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h); [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int n); [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  static bool Up(string url) { try { var r = (HttpWebRequest)WebRequest.Create(url.Replace("localhost", "127.0.0.1") + "/api/lite/here"); r.Timeout = 1200; r.Proxy = null; using (var a = (HttpWebResponse)r.GetResponse()) return a.StatusCode == HttpStatusCode.OK; } catch { return false; } }
+  static bool Front(string mark) { IntPtr got = IntPtr.Zero; EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true; var c = new StringBuilder(64); GetClassName(h, c, 64); if (c.ToString() != "Chrome_WidgetWin_1") return true; var t = new StringBuilder(400); GetWindowText(h, t, 400); if (!t.ToString().EndsWith(mark)) return true; got = h; return false; }, IntPtr.Zero); if (got == IntPtr.Zero) return false; if (IsIconic(got)) ShowWindow(got, 9); SetForegroundWindow(got); return true; }
+  static string Find(params string[] all) { foreach (var p in all) if (File.Exists(p)) return p; return null; }
+  [STAThread] static void Main(string[] a) {
+    string here = Path.GetDirectoryName(Application.ExecutablePath), root = File.Exists(Path.Combine(here, "start.js")) ? here : Path.GetDirectoryName(here), port = Environment.GetEnvironmentVariable("NUQTA_PORT") ?? "7777", url = "http://localhost:" + port; bool one; using (var m = new Mutex(true, "Nuqta-" + port, out one)) {
+      if (!one) { Thread.Sleep(1500); Front(Mark); return; } if (!Up(url)) {
+        try { var s = new ProcessStartInfo("node", "start.js") { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true }; s.EnvironmentVariables["NQ_APP"] = "1"; s.EnvironmentVariables["PORT"] = port; Process.Start(s); } catch (Exception e) { MessageBox.Show("Nuqta needs Node.js, and it could not be started.\n\n" + e.Message, "Nuqta"); return; }
+        var w = Stopwatch.StartNew(); while (!Up(url)) { if (w.Elapsed.TotalSeconds > 25) { MessageBox.Show("Nuqta did not start. Is another program using port " + port + "?", "Nuqta"); return; } Thread.Sleep(200); } }
+      if (Front(Mark)) return; string x86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), pf = Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+      string b = Find(pf + @"\Google\Chrome\Application\chrome.exe", x86 + @"\Google\Chrome\Application\chrome.exe", local + @"\Google\Chrome\Application\chrome.exe", x86 + @"\Microsoft\Edge\Application\msedge.exe", pf + @"\Microsoft\Edge\Application\msedge.exe"); if (b == null) Process.Start(url); else Process.Start(new ProcessStartInfo(b, "--app=" + url + "/?app=1 --window-size=1500,900") { UseShellExecute = false }); Thread.Sleep(2500); } }
+  const string Mark = "\u200a\u00b7 Nuqta";
+}

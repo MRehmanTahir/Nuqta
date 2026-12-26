@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Nuqta: graphics helper</title>
+<script>
+/* Turns one moment of a graphic into a picture, outside the process that plays the video (cook.js). It gets the cleaned graphic from the editor, keeps nothing and reaches nothing. */
+const B = new Map();
+onmessage = async (e) => {
+  if (e.source !== parent) return; const m = e.data; if (m.a != null) { if (B.size > 14) B.clear(); B.set(m.k, m); return; }
+  const b = B.get(m.k); if (!b) { parent.postMessage({ nq: 1, id: m.id, gone: 1 }, "*"); return; }
+  try { const t0 = performance.now(), im = new Image(); im.src = "data:image/svg+xml;charset=utf-8," + b.a + m.t + b.z; await im.decode(); const c = new OffscreenCanvas(m.w, m.h), g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, m.w, m.h); const bm = c.transferToImageBitmap(); parent.postMessage({ nq: 1, id: m.id, bm, ms: performance.now() - t0 }, "*", [bm]); }
+  catch (x) { parent.postMessage({ nq: 1, id: m.id, bad: String(x) }, "*"); }
+};
+parent.postMessage({ nq: 1, hello: 1 }, "*");
+</script>

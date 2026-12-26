@@ -1,0 +1,13 @@
+Nuqta
+Copyright 2026 Muhammad Rehman Tahir
+
+This product includes software developed by Muhammad Rehman Tahir
+(https://github.com/MRehmanTahir/Nuqta).
+
+It is built on FableCut 1.24.0 (https://github.com/ronak-create/FableCut),
+Copyright (c) 2026 ronak-create, used under the MIT License.
+The full text is in fablecut/LICENSE. Everything under fablecut/ stays under
+that licence.
+
+The fonts in fablecut/library/fonts have their own licences, listed in
+fablecut/library/fonts/LICENSES.md.

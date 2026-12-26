@@ -1,0 +1,63 @@
+/* Open videos as tabs, like a browser: shown as soon as two are open. A tab is only a short way to a video of the Home screen;
+   closing one deletes nothing. The editor's server has one open video at a time, so a tab switches it. What belongs to a video stays
+   with its tab: playhead, zoom, scroll and undo. An agent keeps working in its own video while you are in another (video.js). */
+"use strict";
+(() => {
+  const NQ = window.NQ, { el, get, put, post, IC, F, ago } = NQ.ui, app = document.getElementById("app"), strip = el("nav", { id: "nqTabs", class: "hidden", "aria-label": "Open videos" }); app.prepend(strip);
+  let busy = false, was = null, sig = "", others = [], naming = null, menu = null, drag = null; const spots = new Map(), list = () => (get("tabs", []) || []).filter((t) => t && t.id), save = (l) => put("tabs", l.slice(0, 12)), cur = () => runtime.projectId && runtime.projectId !== "?" ? runtime.projectId : null, plain = (n) => n || "Untitled video";
+  /* what belongs to a video, kept while another one is open */
+  const small = (l) => { if (l.copy) return l.copy(); const out = []; let n = 0; for (const s of [...l].reverse()) { n += String(s).length; if (out.length >= 60 || n > 6e6) break; out.unshift(s); } return out; };
+  const remember = () => { const id = cur(); if (id && !state.compCtx) spots.set(id, { t: state.time, x: els.timelineScroll.scrollLeft, pps: state.pps, undo: small(runtime.undo), redo: small(runtime.redo), doc: undoSnapshot() }); };
+  function back(id) {
+    const s = spots.get(id); if (!s) return; if (!runtime.undo.length && !runtime.redo.length && !state.compCtx) { const now = undoSnapshot(), same = now === s.doc || FableCutMerge.same(JSON.parse(now), JSON.parse(s.doc)); runtime.undo = s.undo; if (!same) runtime.undo.push(s.doc); else runtime.redo = s.redo; }   // changed meanwhile (an agent): the first undo goes back to how you left it
+    setTimeout(() => { if (cur() !== id) return; setTime(Math.min(s.t, Math.max(0, ...project.clips.map(clipEnd)))); if (s.pps && typeof setZoom === "function") setZoom(s.pps); els.timelineScroll.scrollLeft = s.x; }, 120);
+  }
+  const flush0 = flushSaveBeforeSwitch; flushSaveBeforeSwitch = function (...a) { remember(); return flush0(...a); };
+  const news = (id) => { const v = others.find((o) => o.id === id); return v && (v.done ? (get("tabseen", {})[id] || 0) < v.done ? { k: "done", t: `${v.by} has finished here` } : null : v.waits ? { k: "wait", t: `${v.by} waits for you here` } : { k: "work", t: `${v.by} is editing${v.what ? ": " + v.what : ""}` }); };
+  function draw() {
+    const id = cur(); if (!id) return; let l = list(); if (!l.some((t) => t.id === id)) { l = [...l, { id, name: project.name }]; save(l); } const me = l.find((t) => t.id === id); if (me.name !== project.name) { me.name = project.name; save(l); }
+    if (was !== id) { was = id; back(id); }
+    const show = l.length > 1, state1 = l.map((t) => t.id === id ? null : news(t.id)), key = JSON.stringify([show, id, l, state1, naming]); if (key === sig || drag) return; sig = key; const had = strip.classList.contains("hidden"); strip.classList.toggle("hidden", !show); if (had === show) window.dispatchEvent(new Event("resize")); if (!show) { strip.replaceChildren(); return; }
+    strip.replaceChildren(...l.map((t, i) => { const n = state1[i], on = t.id === id; return el("div", { class: "nq-tab" + (on ? " on" : "") + (n ? " " + n.k : ""), "data-id": t.id, onpointerdown: (e) => grab(e, t.id) }, on && naming === id ? field(t) : el("button", { type: "button", class: "nm", "aria-current": on ? "true" : null, title: (n ? n.t + "\n" : "") + plain(t.name) + (on ? "\nDouble-click to rename" : ""), onclick: () => go(t.id), ondblclick: () => { if (cur() === t.id && !NQ.watching()) { naming = t.id; draw(); } }, onauxclick: (e) => { if (e.button === 1) { e.preventDefault(); shut(t.id); } } }, n && el("i", { "aria-hidden": "true" }), el("span", {}, plain(t.name)), n && el("small", {}, n.k === "done" ? "Done" : n.k === "wait" ? "Waits" : "Editing")), el("button", { type: "button", class: "x", "aria-label": `Close the tab ${plain(t.name)}`, title: "Close this tab. The video stays under Home", onclick: () => shut(t.id) }, "×")); }), el("button", { type: "button", class: "plus", title: "New video, or open one of yours", "aria-label": "New video, or open one of yours", "aria-haspopup": "menu", onclick: (e) => openMenu(e.currentTarget), html: IC.plus }));
+    const f = strip.querySelector("input"); if (f && document.activeElement !== f) { f.focus(); f.select(); } else if (!f) strip.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  function field(t) {
+    let over = false; const end = (ok) => { if (over) return; over = true; const v = i.value.trim().slice(0, 120); naming = null; if (ok && v && v !== project.name && cur() === t.id) { project.name = v; const n = document.querySelector(".nq-name input, #projectName"); if (n && "value" in n) n.value = v; scheduleSave(); } sig = ""; draw(); };
+    const i = el("input", { type: "text", value: plain(t.name), maxlength: "120", "aria-label": "Name of this video", onblur: () => end(true), onkeydown: (e) => { e.stopPropagation(); if (e.key === "Enter") end(true); else if (e.key === "Escape") end(false); } }); return i;
+  }
+  /** Pull a tab to another place. */
+  function grab(e, id) {
+    if (e.button || e.target.closest(".x, input")) return; const x0 = e.clientX; let on = false; const move = (m) => {
+      if (!on && Math.abs(m.clientX - x0) < 7) return; if (!on) { on = true; drag = id; strip.classList.add("drag"); } const me = strip.querySelector(`[data-id="${id}"]`), at = [...strip.querySelectorAll(".nq-tab")], i = at.indexOf(me); me.classList.add("moving");
+      const p = at[i - 1]?.getBoundingClientRect(), n = at[i + 1]?.getBoundingClientRect(); if (p && m.clientX < p.left + p.width / 2) strip.insertBefore(me, at[i - 1]); else if (n && m.clientX > n.left + n.width / 2) strip.insertBefore(at[i + 1], me); };
+    const up = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); if (!on) return; const order = [...strip.querySelectorAll(".nq-tab")].map((t) => t.dataset.id), l = list(); save(order.map((k) => l.find((t) => t.id === k)).filter(Boolean)); addEventListener("click", (c) => { c.stopImmediatePropagation(); c.preventDefault(); }, { capture: true, once: true }); setTimeout(() => { drag = null; sig = ""; strip.classList.remove("drag"); draw(); }, 0); };
+    addEventListener("pointermove", move, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+  }
+  /* ── the plus: a new video, or one you have ── */
+  const closeMenu = () => { menu?.remove(); menu = null; removeEventListener("pointerdown", away, true); removeEventListener("keydown", esc, true); }, away = (e) => { if (!e.target.closest("#nqTabMenu")) closeMenu(); }, esc = (e) => { if (e.key === "Escape") { e.stopImmediatePropagation(); closeMenu(); } };
+  async function openMenu(b) {
+    if (menu) { closeMenu(); return; } const r = b.getBoundingClientRect(), pick = (fn) => () => { closeMenu(); fn(); }; menu = el("div", { id: "nqTabMenu", role: "menu" }, el("button", { type: "button", role: "menuitem", class: "new", onclick: pick(fresh) }, el("span", { class: "th", html: IC.plus }), el("span", {}, el("b", {}, "New video"), el("small", {}, "Starts empty, in a tab of its own")))); document.body.append(menu); const place = () => { menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, r.left)) + "px"; menu.style.top = r.bottom + 6 + "px"; }; place(); addEventListener("pointerdown", away, true); addEventListener("keydown", esc, true); menu.firstChild.focus();
+    const j = await fetch("/api/projects").then((x) => x.json()).catch(() => null); if (!menu || !j) return; const open = new Set(list().map((t) => t.id)), rest = j.projects.filter((p) => !p.archived && !open.has(p.id) && p.clips).sort((x, y) => new Date(y.modified) - new Date(x.modified)).slice(0, 7);
+    if (rest.length) menu.append(el("p", {}, "Open one of yours"), ...rest.map((p) => el("button", { type: "button", role: "menuitem", onclick: pick(() => go(p.id)) }, el("span", { class: "th" }, p.thumb ? el("img", { src: `/api/projects/thumb?id=${p.id}`, alt: "" }) : el("span", { html: IC.media })), el("span", {}, el("b", {}, plain(p.name)), el("small", {}, ago(p.modified)))))); menu.append(el("button", { type: "button", role: "menuitem", class: "all", onclick: pick(() => NQ.home(true)) }, "All your videos")); place();
+  }
+  async function change(fn, what) {
+    if (busy) return false; if (NQ.recording()) { toast("Finish the recording first"); return false; } if (exportBusy()) { toast("Wait until the export is finished"); return false; } busy = true; strip.classList.add("busy");
+    try { NQ.stopDraw?.(); NQ.partClose?.(); if (state.playing) pause(); if (!await flushSaveBeforeSwitch()) return false; await pjSnapThumb().catch(() => { }); pj.selfSwitch = true; const before = cur(); await fn(); for (let i = 0; i < 60 && cur() === before; i++) { if (i === 8) syncFromServer(true); await new Promise((r) => setTimeout(r, 100)); } NQ.home(false); return true; }
+    catch (e) { toast(`${what}: ${e.message}`); return false; } finally { busy = false; pj.selfSwitch = false; strip.classList.remove("busy"); draw(); }
+  }
+  async function go(id) { if (id === cur()) { NQ.home(false); return; } if (!await change(() => post("/api/projects", { action: "open", id }), "Couldn't open it") && !NQ.recording() && !exportBusy() && cur() !== id) { const all = await fetch("/api/projects").then((r) => r.json()).catch(() => null); if (all && !all.projects.some((p) => p.id === id)) { save(list().filter((t) => t.id !== id)); draw(); } } }   // deleted meanwhile
+  const fresh = () => change(() => post("/api/projects", { action: "new", name: "Video " + new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" }), width: 1920, height: 1080, fps: 60, open: true }), "Couldn't start a new video");
+  async function shut(id) { const l = list(), i = l.findIndex((t) => t.id === id), rest = l.filter((t) => t.id !== id); if (i < 0 || !rest.length) return; if (id === cur()) { const next = rest[Math.min(i, rest.length - 1)]; await go(next.id); if (cur() === id) return; } save(list().filter((t) => t.id !== id)); spots.delete(id); sig = ""; draw(); }
+  /** Where agents are at work or have finished (team.js asks the server). */
+  function work(l) {
+    const old = others; others = l; const have = list(), add = l.filter((v) => !v.done && !have.some((t) => t.id === v.id)); if (add.length) save([...have, ...add.map((v) => ({ id: v.id, name: v.name }))]); { const tabs = list(); let ch = false; for (const v of l) { const t = tabs.find((x) => x.id === v.id); if (t && v.name && t.name !== v.name) { t.name = v.name; ch = true; } } if (ch) save(tabs); }
+    for (const v of l) if (v.done && old.some((o) => o.id === v.id && !o.done)) toast(`${v.by} has finished “${plain(v.name)}”`); draw();
+  }
+  const saw = () => { const id = cur(); if (id) { const s = get("tabseen", {}) || {}; s[id] = Date.now(); put("tabseen", Object.fromEntries(Object.entries(s).slice(-30))); } };
+  NQ.tabs = { list, go, fresh, shut, draw, work }; const ap0 = applyProject; applyProject = function (...a) { const r = ap0(...a); setTimeout(draw); return r; }; const sw0 = onProjectSwitched; onProjectSwitched = function (...a) { const r = sw0(...a); NQ.turn({ by: null, hold: null }); saw(); setTimeout(() => NQ.agentPoll()); return r; };
+  setInterval(() => { if (!document.hidden && !busy) draw(); }, 1500); setInterval(() => { if (!document.hidden) saw(); }, 5000); setTimeout(draw, 400);
+  document.querySelector(".nq-name")?.append(el("button", { type: "button", class: "nq-newtab", title: "Another video in a new tab", "aria-label": "Another video in a new tab", "aria-haspopup": "menu", onclick: (e) => openMenu(e.currentTarget), html: IC.plus }));
+  // in a window of its own the title names the video; app/Nuqta.cs finds the open window by its end
+  if (new URLSearchParams(location.search).get("app") || matchMedia("(display-mode: standalone)").matches) { const t = () => { const s = `${project.name || "Untitled video"}\u200a\u00b7 Nuqta`; if (document.title !== s) document.title = s; }; t(); setInterval(t, 1000); }
+  window.addEventListener("keydown", (e) => { if (!e.altKey || e.ctrlKey || e.metaKey || !/^[1-9]$/.test(e.key)) return; const t = list()[+e.key - 1]; if (t && list().length > 1) { e.preventDefault(); e.stopImmediatePropagation(); go(t.id); } }, true);
+})();
